@@ -1,60 +1,92 @@
 import React, { useState, useEffect } from 'react';
+import { collection, onSnapshot, addDoc, deleteDoc, doc, updateDoc } from 'firebase/firestore';
+import { db } from './firebase'; // Import Firestore instance
 import Layout from './components/Layout';
 import AddStockForm from './components/AddStockForm';
 import StockList from './components/StockList';
 import BrandManager from './components/BrandManager';
+import Checkout from './components/Checkout';
 
 function App() {
-  // --- STATE: Stock Data ---
-  const [stock, setStock] = useState(() => {
-    const saved = localStorage.getItem('stok_takip_data');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  // --- STATE: Brand Data ---
-  const [brands, setBrands] = useState(() => {
-    const saved = localStorage.getItem('stok_takip_brands');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  // --- STATE: Navigation ---
+  // --- STATE: Stock & Brands (Real-time from Firebase) ---
+  const [stock, setStock] = useState([]);
+  const [brands, setBrands] = useState([]);
   const [activeTab, setActiveTab] = useState('stock-list'); // stock-list, add-stock, brands
 
-  // --- PERSISTENCE ---
+  // --- FIRESTORE SUBSCRIPTIONS ---
   useEffect(() => {
-    localStorage.setItem('stok_takip_data', JSON.stringify(stock));
-  }, [stock]);
+    // 1. Subscribe to 'products' collection
+    const unsubStock = onSnapshot(collection(db, "products"), (snapshot) => {
+      const stockData = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+      // Sort by createdAt descending if exists
+      stockData.sort((a, b) => (new Date(b.createdAt) - new Date(a.createdAt)));
+      setStock(stockData);
+    });
 
-  useEffect(() => {
-    localStorage.setItem('stok_takip_brands', JSON.stringify(brands));
-  }, [brands]);
+    // 2. Subscribe to 'brands' collection
+    const unsubBrands = onSnapshot(collection(db, "brands"), (snapshot) => {
+      const brandData = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+      setBrands(brandData);
+    });
 
-  // --- HANDLERS: Stock ---
-  const handleAddStock = (newItem) => {
-    setStock(prev => [newItem, ...prev]);
-    setActiveTab('stock-list'); // Auto navigate back to list
-  };
+    return () => {
+      unsubStock();
+      unsubBrands();
+    };
+  }, []);
 
-  const handleDeleteStock = (id) => {
-    if (confirm('Bu kaydı silmek istediğinize emin misiniz?')) {
-      setStock(prev => prev.filter(item => item.id !== id));
+  // --- HANDLERS: Stock (Firestore) ---
+  const handleAddStock = async (newItem) => {
+    try {
+      // Remove 'id' if generic UUID was used, let Firestore generate one
+      // or keep it if you want custom IDs. Using Firestore auto-ID is cleaner.
+      // We'll strip the manually generated ID if it exists and let Firestore assign one,
+      // OR we can setDoc with that ID. Simplest is addDoc.
+      const { id, ...itemData } = newItem;
+      await addDoc(collection(db, "products"), itemData);
+      setActiveTab('stock-list');
+    } catch (error) {
+      console.error("Error adding document: ", error);
+      alert("Stok eklenirken hata oluştu!");
     }
   };
 
-  // --- HANDLERS: Brands ---
-  const handleAddBrand = (newBrand) => {
-    setBrands(prev => [...prev, newBrand]);
+  const handleDeleteStock = async (id) => {
+    if (confirm('Bu kaydı silmek istediğinize emin misiniz?')) {
+      try {
+        await deleteDoc(doc(db, "products", id));
+      } catch (error) {
+        console.error("Error deleting document: ", error);
+        alert("Silinirken hata oluştu.");
+      }
+    }
   };
 
-  const handleDeleteBrand = (id) => {
+  // --- HANDLERS: Brands (Firestore) ---
+  const handleAddBrand = async (newBrand) => {
+    try {
+      const { id, ...brandData } = newBrand;
+      await addDoc(collection(db, "brands"), brandData);
+    } catch (error) {
+      console.error("Error adding brand: ", error);
+    }
+  };
+
+  const handleDeleteBrand = async (id) => {
     if (confirm('Bu markayı silmek istediğinize emin misiniz?')) {
-      setBrands(prev => prev.filter(b => b.id !== id));
+      try {
+        await deleteDoc(doc(db, "brands", id));
+      } catch (error) {
+        console.error("Error deleting brand: ", error);
+      }
     }
   };
 
   // --- RENDER CONTENT ---
   const renderContent = () => {
     switch (activeTab) {
+      case 'checkout':
+        return <Checkout stock={stock} />;
       case 'add-stock':
         return <AddStockForm onAdd={handleAddStock} brands={brands} />;
       case 'brands':
